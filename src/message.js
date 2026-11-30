@@ -48,11 +48,14 @@ async function GroupUpdate(RAEHAN2GD, m, store) {
 		const type = m.messageStubType;
 	}
 }
+
+
 async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
     try {
         if (!update || typeof update !== 'object') return;
         const { id, participants, action } = update;
-        if (!id || !Array.isArray(participants) || !participants.length) return;
+        if (!id || !String(id).endsWith('@g.us')) return;
+        if (!Array.isArray(participants) || !participants.length) return;
         if (action !== 'add' && action !== 'remove') return;
 
         const now = new Date();
@@ -78,103 +81,173 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
         }).format(now);
 
         const hariDanJam = `${hariStr}, ${jamStr} WITA`;
+        const isAdd = action === 'add';
 
-        let groupMetadata;
+        const extractDigits = (val) => {
+            if (!val) return '';
+            const base = String(val).split('@')[0].split(':')[0];
+            return base.replace(/\D/g, '');
+        };
+
+        const isValidPhoneNumber = (digits) => {
+            if (!digits) return false;
+            return /^[1-9]\d{6,14}$/.test(digits);
+        };
+
+        const isLidJid = (val) => typeof val === 'string' && val.includes('@lid');
+        const isWaJid = (val) => typeof val === 'string' && val.endsWith('@s.whatsapp.net');
+
+        const prevMeta = store?.groupMetadata?.[id];
+        const prevParticipants = Array.isArray(prevMeta?.participants) ? [...prevMeta.participants] : [];
+        const prevCount = prevParticipants.length;
+
+        let groupMetadata = prevMeta || null;
         try {
-            groupMetadata = await RAEHAN2GD.groupMetadata(id);
-            if (groupMetadata && store && store.groupMetadata) {
-                store.groupMetadata[id] = groupMetadata;
+            let freshMeta = await RAEHAN2GD.groupMetadata(id);
+            const freshList = Array.isArray(freshMeta?.participants) ? freshMeta.participants : [];
+            if (prevCount > 0 && freshList.length === prevCount) {
+                await new Promise(resolve => setTimeout(resolve, 700));
+                const retryMeta = await RAEHAN2GD.groupMetadata(id).catch(() => null);
+                if (retryMeta && Array.isArray(retryMeta.participants)) {
+                    freshMeta = retryMeta;
+                }
             }
+            groupMetadata = freshMeta;
         } catch {
-            groupMetadata = store?.groupMetadata?.[id] || { subject: 'Group', participants: [] };
+            groupMetadata = prevMeta || { subject: 'Group', participants: [] };
+        }
+
+        const participantIdsFromEvent = new Set(
+            participants.map(p => {
+                if (typeof p === 'string') return p;
+                return p?.id || p?.jid || p?.phoneNumber || p?.lid || '';
+            }).filter(Boolean)
+        );
+        const participantDigitsFromEvent = new Set(
+            [...participantIdsFromEvent].map(extractDigits).filter(Boolean)
+        );
+
+        let participantList = Array.isArray(groupMetadata?.participants) ? [...groupMetadata.participants] : [];
+
+        // Sinkronisasi daftar peserta jika metadata server belum sempat memperbarui add/remove
+        if (isAdd) {
+            for (const p of participants) {
+                const pObj = typeof p === 'object' && p !== null ? p : { id: String(p) };
+                const pDigits = extractDigits(pObj.phoneNumber || pObj.jid || pObj.id || pObj.lid);
+                const alreadyInList = participantList.some(existing => {
+                    const exDigits = extractDigits(existing?.phoneNumber || existing?.jid || existing?.id || existing?.lid);
+                    return (
+                        (pObj.id && (existing?.id === pObj.id || existing?.lid === pObj.id)) ||
+                        (pObj.lid && (existing?.lid === pObj.lid || existing?.id === pObj.lid)) ||
+                        (pDigits && exDigits && pDigits === exDigits)
+                    );
+                });
+                if (!alreadyInList) {
+                    participantList.push(pObj);
+                }
+            }
+        } else {
+            participantList = participantList.filter(existing => {
+                const exIds = [existing?.id, existing?.jid, existing?.lid, existing?.phoneNumber, existing?.pn].filter(Boolean);
+                const exDigits = extractDigits(existing?.phoneNumber || existing?.jid || existing?.id || existing?.lid);
+                const matchedEvent =
+                    exIds.some(x => participantIdsFromEvent.has(x)) ||
+                    (exDigits && participantDigitsFromEvent.has(exDigits));
+                return !matchedEvent;
+            });
+        }
+
+        if (store && typeof store === 'object') {
+            store.groupMetadata = store.groupMetadata || {};
+            store.groupMetadata[id] = {
+                ...(groupMetadata || {}),
+                id,
+                participants: participantList,
+                size: participantList.length
+            };
         }
 
         const groupName = String(groupMetadata?.subject || 'Group').trim();
-        const participantList = Array.isArray(groupMetadata?.participants) ? groupMetadata.participants : [];
         const totalMembers = participantList.length;
 
-        const isAdd = action === 'add';
         const backgroundUrl = isAdd
             ? 'https://i.ibb.co/PZzZw13x/2lci99633n.jpg'
             : 'https://i.ibb.co/7t6kY3kK/187vy1cvq1.jpg';
         const fallbackPpUrl = 'https://i.ibb.co/v4QT0sgY/2ad93d6c7p.jpg';
 
-        function extractDigits(val) {
-            if (!val) return '';
-            const base = String(val).split('@')[0].split(':')[0];
-            return base.replace(/\D/g, '');
-        }
+        const allKnownParticipants = [
+            ...participantList,
+            ...prevParticipants,
+            ...Object.values(store?.groupMetadata || {}).flatMap(g => Array.isArray(g?.participants) ? g.participants : [])
+        ];
 
-        function isLikelyPhoneNumber(digits) {
-            if (!digits) return false;
-            // Nomor telepon valid umumnya 7-15 digit dan bukan LID panjang
-            return digits.length >= 7 && digits.length <= 15;
-        }
-
-        function resolvePhoneAndMention(participant) {
+        async function resolvePhoneAndMention(participant) {
             const obj = typeof participant === 'object' && participant !== null ? participant : null;
-            const rawJid = obj
-                ? (obj.id || obj.jid || obj.phoneNumber || obj.lid || '')
-                : String(participant || '');
+            const rawJid = String(
+                obj ? (obj.id || obj.jid || obj.phoneNumber || obj.lid || '') : (participant || '')
+            ).trim();
 
-            const candidates = [];
-            if (obj) {
-                for (const val of [obj.phoneNumber, obj.jid, obj.id, obj.lid, obj.pn]) {
-                    if (val) candidates.push(String(val));
-                }
-            }
-            if (rawJid) candidates.push(String(rawJid));
+            const candidates = [
+                obj?.phoneNumber,
+                obj?.pn,
+                obj?.jid,
+                obj?.id,
+                obj?.lid,
+                rawJid
+            ].filter(Boolean).map(String);
 
-            const rawDigits = extractDigits(rawJid);
-            const candidateDigitsSet = new Set(
-                candidates.map(c => extractDigits(c)).filter(Boolean)
+            const lidTokens = new Set(
+                candidates
+                    .filter(isLidJid)
+                    .map(v => v.split('@')[0].split(':')[0])
+                    .filter(Boolean)
+            );
+            const nonLidDigits = new Set(
+                candidates
+                    .filter(v => !isLidJid(v))
+                    .map(extractDigits)
+                    .filter(isValidPhoneNumber)
             );
 
-            function matchesAnyCandidate(val) {
+            const matchesParticipant = (val) => {
                 if (!val) return false;
                 const s = String(val);
-                if (candidates.includes(s) || s === rawJid) return true;
+                if (candidates.includes(s)) return true;
+                const base = s.split('@')[0].split(':')[0];
+                if (lidTokens.has(base)) return true;
                 const d = extractDigits(s);
-                return Boolean(d && candidateDigitsSet.has(d));
-            }
+                return Boolean(d && nonLidDigits.has(d));
+            };
 
-            function formatFoundPhone(phoneLike, fallbackJid = '') {
+            const formatFoundPhone = (phoneLike, fallbackMention = '') => {
                 const d = extractDigits(phoneLike);
-                if (!isLikelyPhoneNumber(d)) return null;
-                const jid = String(phoneLike).includes('@')
-                    ? String(phoneLike)
-                    : (fallbackJid.includes('@s.whatsapp.net') ? fallbackJid : `${d}@s.whatsapp.net`);
+                if (!isValidPhoneNumber(d)) return null;
+                const waJid = `${d}@s.whatsapp.net`;
                 return {
                     rawJid,
+                    lookupJid: isWaJid(fallbackMention) ? fallbackMention : waJid,
                     cleanNum: d,
                     phoneText: `+${d}`,
-                    mentionJid: jid
+                    mentionJid: waJid,
+                    isRealPhone: true
                 };
-            }
+            };
 
-            // 0. Cek langsung field phoneNumber / pn / jid dari objek participant event
-            if (obj) {
-                for (const directField of [obj.phoneNumber, obj.pn, obj.jid, obj.id]) {
-                    if (directField && !String(directField).endsWith('@lid')) {
-                        const res = formatFoundPhone(directField, rawJid);
-                        if (res) return res;
-                    }
+            // 0. Cek langsung field nomor/JID non-LID pada participant
+            for (const field of [obj?.phoneNumber, obj?.pn, obj?.jid, obj?.id, rawJid]) {
+                if (field && !isLidJid(field)) {
+                    const res = formatFoundPhone(field, rawJid);
+                    if (res) return res;
                 }
             }
 
-            // 1. Cek daftar peserta grup aktif & metadata tersimpan di store (penting saat 'remove')
-            const allParticipantSources = [
-                ...participantList,
-                ...(store?.groupMetadata?.[id]?.participants || []),
-                ...Object.values(store?.groupMetadata || {}).flatMap(g => Array.isArray(g?.participants) ? g.participants : [])
-            ];
-
-            for (const p of allParticipantSources) {
+            // 1. Cek daftar peserta grup aktif & metadata tersimpan
+            for (const p of allKnownParticipants) {
                 if (!p || typeof p !== 'object') continue;
                 const pIds = [p.id, p.jid, p.lid, p.phoneNumber, p.pn].filter(Boolean);
-                if (pIds.some(matchesAnyCandidate)) {
+                if (pIds.some(matchesParticipant)) {
                     for (const pid of [p.phoneNumber, p.pn, p.jid, p.id]) {
-                        if (pid && !String(pid).endsWith('@lid')) {
+                        if (pid && !isLidJid(pid)) {
                             const res = formatFoundPhone(pid, rawJid);
                             if (res) return res;
                         }
@@ -184,9 +257,9 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
 
             // 2. Cek helper findJidByLid jika tersedia
             if (typeof RAEHAN2GD.findJidByLid === 'function') {
-                for (const cand of [rawJid, ...candidates]) {
+                for (const cand of candidates) {
                     const resolved = RAEHAN2GD.findJidByLid(cand, store, false);
-                    if (resolved && !String(resolved).endsWith('@lid')) {
+                    if (resolved && !isLidJid(resolved)) {
                         const res = formatFoundPhone(resolved, rawJid);
                         if (res) return res;
                     }
@@ -205,9 +278,9 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
                         contactVal?.pn
                     ].filter(Boolean);
 
-                    if (cIds.some(matchesAnyCandidate)) {
+                    if (cIds.some(matchesParticipant)) {
                         for (const cField of [contactVal?.phoneNumber, contactVal?.pn, contactVal?.jid, contactVal?.id, contactKey]) {
-                            if (cField && !String(cField).endsWith('@lid')) {
+                            if (cField && !isLidJid(cField)) {
                                 const res = formatFoundPhone(cField, rawJid);
                                 if (res) return res;
                             }
@@ -216,12 +289,14 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
                 }
             }
 
-            // 4. Cek riwayat pesan di store.messages (sangat membantu untuk member yang baru keluar)
+            // 4. Cek store.messages pada grup ini & chat lain
             const msgBuckets = [];
             if (store?.messages?.[id]?.array) msgBuckets.push(store.messages[id].array);
             if (store?.messages && typeof store.messages === 'object') {
-                for (const bucket of Object.values(store.messages)) {
-                    if (Array.isArray(bucket?.array)) msgBuckets.push(bucket.array);
+                for (const [chatKey, bucket] of Object.entries(store.messages)) {
+                    if (chatKey !== id && Array.isArray(bucket?.array)) {
+                        msgBuckets.push(bucket.array);
+                    }
                 }
             }
 
@@ -237,9 +312,9 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
                         msgItem?.participant
                     ].filter(Boolean);
 
-                    if (msgJids.some(matchesAnyCandidate)) {
-                        for (const mj of [k.participantAlt, k.remoteJidAlt, k.participant, msgItem?.participant]) {
-                            if (mj && !String(mj).endsWith('@lid') && !String(mj).endsWith('@g.us')) {
+                    if (msgJids.some(matchesParticipant)) {
+                        for (const mj of [k.participantAlt, k.remoteJidAlt, k.participant, k.remoteJid]) {
+                            if (mj && !isLidJid(mj) && !String(mj).endsWith('@g.us')) {
                                 const res = formatFoundPhone(mj, rawJid);
                                 if (res) return res;
                             }
@@ -248,16 +323,29 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
                 }
             }
 
-            // 5. Jika rawJid sendiri memang @s.whatsapp.net dan panjang digitnya masuk akal
-            if (rawJid.endsWith('@s.whatsapp.net') && isLikelyPhoneNumber(rawDigits)) {
+            // 5. Jika rawJid bukan @lid dan punya digit nomor yang valid
+            const fallbackDigits = !isLidJid(rawJid) ? extractDigits(rawJid) : '';
+            if (isValidPhoneNumber(fallbackDigits)) {
                 return {
                     rawJid,
-                    cleanNum: rawDigits,
-                    phoneText: `+${rawDigits}`,
-                    mentionJid: rawJid
+                    lookupJid: `${fallbackDigits}@s.whatsapp.net`,
+                    cleanNum: fallbackDigits,
+                    phoneText: `+${fallbackDigits}`,
+                    mentionJid: `${fallbackDigits}@s.whatsapp.net`,
+                    isRealPhone: true
                 };
             }
+
+            return {
+                rawJid,
+                lookupJid: rawJid,
+                cleanNum: 'member',
+                phoneText: 'Tidak Terdeteksi (LID)',
+                mentionJid: rawJid,
+                isRealPhone: false
+            };
         }
+
         async function safeLoadJimp(source) {
             try {
                 if (Buffer.isBuffer(source)) {
@@ -282,16 +370,21 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
         for (let i = 0; i < participants.length; i++) {
             try {
                 const participant = participants[i];
-                const { rawJid, cleanNum, phoneText, mentionJid } = resolvePhoneAndMention(participant);
+                const { rawJid, lookupJid, cleanNum, phoneText, mentionJid } = await resolvePhoneAndMention(participant);
                 if (!rawJid) continue;
 
                 const idxInGroup = participantList.findIndex(p => {
-                    const pDigits = extractDigits(p?.phoneNumber || p?.jid || p?.id);
-                    return (p?.id === rawJid || p?.lid === rawJid) || (pDigits && cleanNum && pDigits === cleanNum);
+                    const pDigits = extractDigits(p?.phoneNumber || p?.jid || p?.id || p?.lid);
+                    return (
+                        (p?.id && (p.id === rawJid || p.id === mentionJid)) ||
+                        (p?.lid && (p.lid === rawJid || p.lid === mentionJid)) ||
+                        (pDigits && cleanNum && pDigits === cleanNum)
+                    );
                 });
+
                 const memberNumberText = idxInGroup >= 0
                     ? String(idxInGroup + 1)
-                    : String(Math.max(1, totalMembers + (isAdd ? 0 : 1)));
+                    : String(Math.max(1, totalMembers));
 
                 const captionText = isAdd
                     ? `
@@ -300,6 +393,7 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
  @${cleanNum} 
 ★𝘋𝘪 𝘎𝘳𝘰𝘶𝘱★
  ${groupName}
+📊 𝘛𝘰𝘵𝘢𝘭 𝘔𝘦𝘮𝘣𝘦𝘳 : ${totalMembers}
 ▬▭▬▭▬▭▬▭▬▬▭▬▭▬`
                     : `
 ▬▭▬▭▬▭▬▭▬▬▭▬▭▬
@@ -311,7 +405,7 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
 ▬▭▬▭▬▭▬▭▬▬▭▬▭▬
 𝘔𝘢𝘳𝘪 𝘉𝘦𝘳𝘥𝘰𝘢 𝘔𝘶𝘭𝘢𝘪𝘪𝘪 🤲
    
-𝘈𝘭𝘭 𝘔𝘦𝘮𝘣𝘦𝘳
+𝘈𝘭𝘭 𝘔𝘦𝘮𝘣𝘦𝘳 (${totalMembers})
  ${groupName}
 ┏━━⊱
 ┣❏ 𝘚𝘪𝘴𝘵𝘦𝘮 𝘞𝘈 𝘝𝘦𝘳𝘴𝘪𝘰𝘯 93 
@@ -319,18 +413,23 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
 ▬▭▬▭▬▭▬▭▬▬▭▬▭▬`;
 
                 let ppUrl = fallbackPpUrl;
-                try {
-                    const fetchedUrl = await RAEHAN2GD.profilePictureUrl(rawJid, 'image', 4000);
-                    if (fetchedUrl) ppUrl = fetchedUrl;
-                } catch {
-                    ppUrl = fallbackPpUrl;
+                for (const targetPp of [...new Set([lookupJid, rawJid, mentionJid].filter(Boolean))]) {
+                    try {
+                        const fetchedUrl = await RAEHAN2GD.profilePictureUrl(targetPp, 'image', 4000);
+                        if (fetchedUrl) {
+                            ppUrl = fetchedUrl;
+                            break;
+                        }
+                    } catch {}
                 }
+
+                const mentionsArr = [...new Set([mentionJid, rawJid].filter(Boolean))];
 
                 let bg = await safeLoadJimp(backgroundUrl);
                 if (!bg) {
                     await RAEHAN2GD.sendMessage(id, {
                         text: captionText,
-                        mentions: [mentionJid]
+                        mentions: mentionsArr
                     });
                     continue;
                 }
@@ -357,7 +456,6 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
                         text: noMemberClean
                     });
 
-                    // Kolom 1: Nama grup
                     bg.print({
                         font,
                         x: 415,
@@ -365,7 +463,6 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
                         text: groupName.slice(0, 32)
                     });
 
-                    // Kolom 2: Hari dan jam
                     bg.print({
                         font,
                         x: 415,
@@ -373,7 +470,6 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
                         text: hariDanJam.slice(0, 35)
                     });
 
-                    // Kolom 3: Tanggal
                     bg.print({
                         font,
                         x: 415,
@@ -381,12 +477,11 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
                         text: tanggalStr.slice(0, 35)
                     });
 
-                    // Kolom 4: Nomor HP member (sudah difilter agar tidak menampilkan LID sebagai +nomor)
                     bg.print({
                         font,
                         x: 415,
                         y: 451,
-                        text: phoneText.slice(0, 22)
+                        text: phoneText.slice(0, 24)
                     });
                 }
 
@@ -395,7 +490,7 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
                 await RAEHAN2GD.sendMessage(id, {
                     image: buffer,
                     caption: captionText,
-                    mentions: [mentionJid]
+                    mentions: mentionsArr
                 });
             } catch (memberErr) {
                 console.error('[ERROR] Gagal memproses participant welcome/goodbye:', memberErr);
@@ -404,8 +499,7 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
     } catch (e) {
         console.error('[ERROR] GroupParticipantsUpdate:', e);
     }
-}
-
+			}
 
 async function LoadDataBase(RAEHAN2GD, m) {
 	try {

@@ -519,7 +519,7 @@ RAEHAN2GD.ev.on('call', async (call) => {
             return {
                 targetJid: safeMention,
                 cleanNum: isValidPhoneNumber(fallbackMentionDigits) ? fallbackMentionDigits : 'pengguna',
-                phoneText: 'Tidak Terdeteksi (LID)',
+                phoneText: '-',
                 isRealPhone: false
             };
         };

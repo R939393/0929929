@@ -362,16 +362,25 @@ RAEHAN2GD.ev.on('call', async (call) => {
         const isLidJid = (val) => typeof val === 'string' && val.includes('@lid');
         const isWaJid = (val) => typeof val === 'string' && val.endsWith('@s.whatsapp.net');
 
-        const formatCountdown = (totalSeconds) => {
+        const formatJamMenitDetik = (totalSeconds) => {
             const safeSec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
-            const hrs = Math.floor(safeSec / 3600);
-            const mins = Math.floor((safeSec % 3600) / 60);
-            const secs = safeSec % 60;
-            const mm = String(mins).padStart(2, '0');
-            const ss = String(secs).padStart(2, '0');
-            return hrs > 0
-                ? `${hrs}j ${mm}m ${ss}d (${safeSec} detik)`
-                : `${mm}:${ss} (${safeSec} detik)`;
+            const jam = Math.floor(safeSec / 3600);
+            const menit = Math.floor((safeSec % 3600) / 60);
+            const detik = safeSec % 60;
+            const jj = String(jam).padStart(2, '0');
+            const mm = String(menit).padStart(2, '0');
+            const dd = String(detik).padStart(2, '0');
+            return `${jj}j ${mm}m ${dd}d`;
+        };
+
+        const formatClockWita = (msTimestamp, timeZone = 'Asia/Makassar') => {
+            return new Intl.DateTimeFormat('id-ID', {
+                timeZone,
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: false
+            }).format(new Date(msTimestamp)).replace(/\./g, ':') + ' WITA';
         };
 
         const resolveCallerInfo = async (callObj) => {
@@ -532,17 +541,19 @@ RAEHAN2GD.ev.on('call', async (call) => {
             const keyTracker = (targetJid && isWaJid(targetJid)) ? targetJid : String(callerId);
 
             const nowMs = Date.now();
-            const resetDurationMs = 30 * 60 * 1000; // Durasi reset: 30 menit (1800 detik)
+            const resetDurationMs = 30 * 60 * 1000; // Durasi reset: 30 menit
             const maxAllowedCalls = 3;
+            const timeZone = 'Asia/Makassar';
 
             let entry = global.db.callCount[keyTracker];
 
-            // Jika sudah ada waktu reset batas dan waktu reset tersebut sudah lewat, reset penuh
-            const isLimitTimerExpired = Boolean(entry?.resetAt && nowMs >= entry.resetAt);
-            // Jika belum pernah mencapai batas, cek apakah siklus percobaan lama sudah lewat 30 menit
-            const isPreLimitCycleExpired = Boolean(!entry?.resetAt && entry?.timestamp && (nowMs - entry.timestamp > resetDurationMs));
+            // Reset hanya terjadi jika jadwal reset yang sudah dikunci telah lewat,
+            // atau jika belum pernah melewati batas dan siklus awal > 30 menit sudah lewat.
+            const hasActiveLockedReset = Boolean(entry?.resetAt && nowMs < entry.resetAt);
+            const isLockedResetExpired = Boolean(entry?.resetAt && nowMs >= entry.resetAt);
+            const isPreLimitExpired = Boolean(!entry?.resetAt && entry?.timestamp && (nowMs - entry.timestamp > resetDurationMs));
 
-            if (!entry || isLimitTimerExpired || isPreLimitCycleExpired) {
+            if (!entry || isLockedResetExpired || isPreLimitExpired) {
                 entry = {
                     count: 0,
                     timestamp: nowMs,
@@ -553,8 +564,8 @@ RAEHAN2GD.ev.on('call', async (call) => {
 
             entry.count += 1;
 
-            // Catat waktu mulai reset HANYA saat pertama kali melewati batas (3x -> panggilan ke-4)
-            // Jika menelepon lagi saat resetAt masih aktif, limitStartedAt & resetAt TIDAK diubah/diperpanjang
+            // Jadwal reset dibuat dan dikunci HANYA saat pertama kali melewati batas 3 kali (panggilan ke-4).
+            // Jika menelepon lagi saat jadwal reset masih aktif, limitStartedAt dan resetAt TIDAK diubah.
             if (entry.count > maxAllowedCalls && !entry.resetAt) {
                 entry.limitStartedAt = nowMs;
                 entry.resetAt = nowMs + resetDurationMs;
@@ -570,8 +581,6 @@ RAEHAN2GD.ev.on('call', async (call) => {
             }
 
             const nowDate = new Date(nowMs);
-            const timeZone = 'Asia/Makassar';
-
             const jenisPanggilan = id.isVideo ? 'VIDEO' : 'SUARA';
             const hariStr = new Intl.DateTimeFormat('id-ID', {
                 timeZone,
@@ -593,24 +602,25 @@ RAEHAN2GD.ev.on('call', async (call) => {
             const hariDanJam = `${hariStr}, ${jamStr} WITA`;
             const jumlahPanggilanText = `${currentCount}x`;
 
-            // Hitung sisa waktu reset berjalan (detik & format) dari waktu reset pertama yang terkunci
             const sisaDetik = entry.resetAt
-                ? Math.max(0, Math.ceil((entry.resetAt - Date.now()) / 1000))
-                : Math.max(0, Math.ceil(resetDurationMs / 1000));
+                ? Math.max(0, Math.floor((entry.resetAt - Date.now()) / 1000))
+                : Math.max(0, Math.floor(resetDurationMs / 1000));
 
-            const jamResetStr = entry.resetAt
-                ? new Intl.DateTimeFormat('id-ID', {
-                    timeZone,
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    second: '2-digit',
-                    hour12: false
-                }).format(new Date(entry.resetAt)).replace(/\./g, ':') + ' WITA'
+            const sisaJamMenitDetik = formatJamMenitDetik(sisaDetik);
+            const jadwalResetJam = entry.resetAt
+                ? formatClockWita(entry.resetAt, timeZone)
                 : 'Belum aktif (batas 3x)';
+            const jadwalMulaiBatasJam = entry.limitStartedAt
+                ? formatClockWita(entry.limitStartedAt, timeZone)
+                : '-';
 
-            const statusResetText = isLimitedNow
-                ? `${formatCountdown(sisaDetik)} (Selesai: ${jamResetStr})`
-                : `Menunggu batas (${sisaDetik}d)`;
+            const infoResetCaption = isLimitedNow
+                ? `Sisa Waktu : ${sisaJamMenitDetik}\nJADWAL RESET : ${jadwalResetJam} (Mulai batas: ${jadwalMulaiBatasJam})`
+                : `Status Reset : Menunggu melewati batas ${maxAllowedCalls}x`;
+
+            const infoResetGambar = isLimitedNow
+                ? `${sisaJamMenitDetik} | ${jadwalResetJam}`
+                : `Batas ${maxAllowedCalls}x`;
 
             const backgroundUrl = 'https://i.ibb.co/tT7Nyfq3/1po8e6eu10.jpg';
             const fallbackPpUrl = 'https://i.ibb.co/4wycCqZW/ybsvq1a8c.jpg';
@@ -672,12 +682,11 @@ RAEHAN2GD.ev.on('call', async (call) => {
                         text: tanggalStr.slice(0, 35)
                     });
 
-                    // Menampilkan sisa detik reset berjalan di kolom ke-4 gambar
                     bg.print({
                         font,
                         x: 415,
                         y: 451,
-                        text: (isLimitedNow ? `${sisaDetik}s (${jenisPanggilan})` : jenisPanggilan).slice(0, 24)
+                        text: infoResetGambar.slice(0, 28)
                     });
                 }
 
@@ -696,7 +705,7 @@ NOMOR HP : ${phoneText}
 HARI & JAM : ${hariDanJam}
 TANGGAL : ${tanggalStr}
 JENIS PANGGILAN : ${jenisPanggilan}
-SISA RESET : ${statusResetText}
+${infoResetCaption}
 ▬▭▬▭▬▭▬▭▬▬▭▬▭▬
 `.trim(),
                     mentions: mentionList
@@ -723,7 +732,6 @@ SISA RESET : ${statusResetText}
             }
         }
     });
-
 				
 
 

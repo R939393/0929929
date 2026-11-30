@@ -344,68 +344,111 @@ async function startRAEHAN2GDBot() {
 //////////////////////////////////     HANZ    ////////////////////////////////////
 //////////////////////////////////     HANZ    ////////////////////////////////////
 //////////////////////////////////     HANZ    ////////////////////////////////////
-    RAEHAN2GD.ev.on('call', async (call) => {
+RAEHAN2GD.ev.on('call', async (call) => {
         if (!global.db) global.db = {};
         if (!global.db.callCount) global.db.callCount = {};
 
-        function extractDigits(val) {
+        const extractDigits = (val) => {
             if (!val) return '';
             const base = String(val).split('@')[0].split(':')[0];
             return base.replace(/\D/g, '');
-        }
+        };
 
-        function isLikelyPhone(digits) {
-            return Boolean(digits && digits.length >= 7 && digits.length <= 15);
-        }
+        const isValidPhoneNumber = (digits) => {
+            if (!digits) return false;
+            return /^[1-9]\d{6,14}$/.test(digits);
+        };
 
-        function resolveCallerInfo(callObj) {
-            const rawFrom = callObj?.from || callObj?.chatId || '';
-            const rawParticipant = callObj?.participant || '';
-            const candidates = [rawFrom, rawParticipant].filter(Boolean);
-            const rawDigits = extractDigits(rawFrom) || extractDigits(rawParticipant);
+        const isLidJid = (val) => typeof val === 'string' && val.includes('@lid');
+        const isWaJid = (val) => typeof val === 'string' && val.endsWith('@s.whatsapp.net');
 
-            // 1. Jika sudah @s.whatsapp.net dan panjang digitnya wajar
+        const formatCountdown = (totalSeconds) => {
+            const safeSec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+            const hrs = Math.floor(safeSec / 3600);
+            const mins = Math.floor((safeSec % 3600) / 60);
+            const secs = safeSec % 60;
+            const mm = String(mins).padStart(2, '0');
+            const ss = String(secs).padStart(2, '0');
+            return hrs > 0
+                ? `${hrs}j ${mm}m ${ss}d (${safeSec} detik)`
+                : `${mm}:${ss} (${safeSec} detik)`;
+        };
+
+        const resolveCallerInfo = async (callObj) => {
+            const rawFrom = String(callObj?.from || callObj?.chatId || '').trim();
+            const rawParticipant = String(callObj?.participant || '').trim();
+            const rawPhoneField = String(callObj?.phoneNumber || callObj?.pn || '').trim();
+            const candidates = [rawPhoneField, rawFrom, rawParticipant].filter(Boolean);
+
+            const lidTokens = new Set(
+                candidates
+                    .filter(isLidJid)
+                    .map(v => v.split('@')[0].split(':')[0])
+                    .filter(Boolean)
+            );
+            const nonLidDigits = new Set(
+                candidates
+                    .filter(v => !isLidJid(v))
+                    .map(extractDigits)
+                    .filter(isValidPhoneNumber)
+            );
+
+            const matchesCaller = (val) => {
+                if (!val) return false;
+                const s = String(val);
+                if (candidates.includes(s)) return true;
+                const base = s.split('@')[0].split(':')[0];
+                if (lidTokens.has(base)) return true;
+                const d = extractDigits(s);
+                return Boolean(d && nonLidDigits.has(d));
+            };
+
             for (const c of candidates) {
-                if (String(c).endsWith('@s.whatsapp.net')) {
+                if (isWaJid(c) || (!c.includes('@') && isValidPhoneNumber(extractDigits(c)))) {
                     const d = extractDigits(c);
-                    if (isLikelyPhone(d)) {
+                    if (isValidPhoneNumber(d)) {
                         return {
-                            targetJid: c,
+                            targetJid: `${d}@s.whatsapp.net`,
                             cleanNum: d,
-                            phoneText: `+${d}`
+                            phoneText: `+${d}`,
+                            isRealPhone: true
                         };
                     }
                 }
             }
 
-            // 2. Coba resolve LID via findJidByLid jika tersedia
             if (typeof RAEHAN2GD.findJidByLid === 'function') {
                 for (const c of candidates) {
                     const resolved = RAEHAN2GD.findJidByLid(c, global.store, false);
-                    const d = extractDigits(resolved);
-                    if (resolved && !String(resolved).endsWith('@lid') && isLikelyPhone(d)) {
-                        return {
-                            targetJid: resolved.includes('@') ? resolved : `${d}@s.whatsapp.net`,
-                            cleanNum: d,
-                            phoneText: `+${d}`
-                        };
+                    if (resolved && !isLidJid(resolved)) {
+                        const d = extractDigits(resolved);
+                        if (isValidPhoneNumber(d)) {
+                            return {
+                                targetJid: `${d}@s.whatsapp.net`,
+                                cleanNum: d,
+                                phoneText: `+${d}`,
+                                isRealPhone: true
+                            };
+                        }
                     }
                 }
             }
 
-            // 3. Cek store.contacts & groupMetadata
             const contacts = global.store?.contacts || {};
             for (const [k, v] of Object.entries(contacts)) {
-                const ids = [k, v?.id, v?.jid, v?.lid, v?.phoneNumber].filter(Boolean);
-                if (ids.some(x => candidates.includes(x) || (rawDigits && extractDigits(x) === rawDigits))) {
-                    for (const field of [v?.phoneNumber, v?.jid, v?.id, k]) {
-                        const d = extractDigits(field);
-                        if (field && !String(field).endsWith('@lid') && isLikelyPhone(d)) {
-                            return {
-                                targetJid: `${d}@s.whatsapp.net`,
-                                cleanNum: d,
-                                phoneText: `+${d}`
-                            };
+                const ids = [k, v?.id, v?.jid, v?.lid, v?.phoneNumber, v?.pn].filter(Boolean);
+                if (ids.some(matchesCaller)) {
+                    for (const field of [v?.phoneNumber, v?.pn, v?.jid, v?.id, k]) {
+                        if (field && !isLidJid(field)) {
+                            const d = extractDigits(field);
+                            if (isValidPhoneNumber(d)) {
+                                return {
+                                    targetJid: `${d}@s.whatsapp.net`,
+                                    cleanNum: d,
+                                    phoneText: `+${d}`,
+                                    isRealPhone: true
+                                };
+                            }
                         }
                     }
                 }
@@ -415,194 +458,271 @@ async function startRAEHAN2GDBot() {
             for (const g of Object.values(groups)) {
                 if (!Array.isArray(g?.participants)) continue;
                 for (const p of g.participants) {
-                    const ids = [p?.id, p?.jid, p?.lid, p?.phoneNumber].filter(Boolean);
-                    if (ids.some(x => candidates.includes(x) || (rawDigits && extractDigits(x) === rawDigits))) {
-                        for (const field of [p?.phoneNumber, p?.jid, p?.id]) {
-                            const d = extractDigits(field);
-                            if (field && !String(field).endsWith('@lid') && isLikelyPhone(d)) {
-                                return {
-                                    targetJid: `${d}@s.whatsapp.net`,
-                                    cleanNum: d,
-                                    phoneText: `+${d}`
-                                };
+                    const ids = [p?.id, p?.jid, p?.lid, p?.phoneNumber, p?.pn].filter(Boolean);
+                    if (ids.some(matchesCaller)) {
+                        for (const field of [p?.phoneNumber, p?.pn, p?.jid, p?.id]) {
+                            if (field && !isLidJid(field)) {
+                                const d = extractDigits(field);
+                                if (isValidPhoneNumber(d)) {
+                                    return {
+                                        targetJid: `${d}@s.whatsapp.net`,
+                                        cleanNum: d,
+                                        phoneText: `+${d}`,
+                                        isRealPhone: true
+                                    };
+                                }
                             }
                         }
                     }
                 }
             }
 
+            const msgStore = global.store?.messages || {};
+            for (const bucket of Object.values(msgStore)) {
+                const arr = Array.isArray(bucket?.array) ? bucket.array : [];
+                for (let idx = arr.length - 1; idx >= 0; idx--) {
+                    const item = arr[idx];
+                    const k = item?.key || {};
+                    const msgIds = [k.remoteJid, k.remoteJidAlt, k.participant, k.participantAlt, item?.participant].filter(Boolean);
+                    if (msgIds.some(matchesCaller)) {
+                        for (const altField of [k.participantAlt, k.remoteJidAlt, k.participant, k.remoteJid]) {
+                            if (altField && !isLidJid(altField) && !String(altField).endsWith('@g.us')) {
+                                const d = extractDigits(altField);
+                                if (isValidPhoneNumber(d)) {
+                                    return {
+                                        targetJid: `${d}@s.whatsapp.net`,
+                                        cleanNum: d,
+                                        phoneText: `+${d}`,
+                                        isRealPhone: true
+                                    };
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            const fallbackMentionDigits = !isLidJid(rawFrom) ? extractDigits(rawFrom) : '';
+            const safeMention = isValidPhoneNumber(fallbackMentionDigits)
+                ? `${fallbackMentionDigits}@s.whatsapp.net`
+                : rawFrom;
+
             return {
-                targetJid: rawFrom,
-                cleanNum: rawDigits || 'caller',
-                phoneText: isLikelyPhone(rawDigits) ? `+${rawDigits}` : 'Nomor Privat / LID'
+                targetJid: safeMention,
+                cleanNum: isValidPhoneNumber(fallbackMentionDigits) ? fallbackMentionDigits : 'pengguna',
+                phoneText: 'Tidak Terdeteksi (LID)',
+                isRealPhone: false
             };
-        }
+        };
 
-        for (let id of call) {
-            if (id.status === 'offer') {
-                const callerId = id.from;
-                if (!callerId) continue;
+        for (const id of call) {
+            if (id.status !== 'offer') continue;
 
-                // Abaikan jika panggilan grup
-                const isGroupCall = id.isGroup || callerId.endsWith('@g.us') || (id.chatId && id.chatId.endsWith('@g.us'));
-                if (isGroupCall) continue;
+            const callerId = id.from;
+            if (!callerId) continue;
 
-                const { targetJid, cleanNum, phoneText } = resolveCallerInfo(id);
-                const keyTracker = cleanNum || callerId;
+            const isGroupCall = Boolean(
+                id.isGroup ||
+                String(callerId).endsWith('@g.us') ||
+                (id.chatId && String(id.chatId).endsWith('@g.us'))
+            );
+            if (isGroupCall) continue;
 
-                const nowMs = Date.now();
-                const resetTime = 30 * 60 * 1000; // Reset setiap 30 menit
+            const { targetJid, cleanNum, phoneText } = await resolveCallerInfo(id);
+            const keyTracker = (targetJid && isWaJid(targetJid)) ? targetJid : String(callerId);
 
-                if (!global.db.callCount[keyTracker] || (nowMs - global.db.callCount[keyTracker].timestamp > resetTime)) {
-                    global.db.callCount[keyTracker] = { count: 0, timestamp: nowMs };
-                }
+            const nowMs = Date.now();
+            const resetDurationMs = 30 * 60 * 1000; // Durasi reset: 30 menit (1800 detik)
+            const maxAllowedCalls = 3;
 
-                global.db.callCount[keyTracker].count += 1;
-                const currentCount = global.db.callCount[keyTracker].count;
+            let entry = global.db.callCount[keyTracker];
 
-                if (currentCount > 3) {
-                    await RAEHAN2GD.rejectCall(id.id, callerId).catch(() => {});
-                }
+            // Jika sudah ada waktu reset batas dan waktu reset tersebut sudah lewat, reset penuh
+            const isLimitTimerExpired = Boolean(entry?.resetAt && nowMs >= entry.resetAt);
+            // Jika belum pernah mencapai batas, cek apakah siklus percobaan lama sudah lewat 30 menit
+            const isPreLimitCycleExpired = Boolean(!entry?.resetAt && entry?.timestamp && (nowMs - entry.timestamp > resetDurationMs));
 
-                const nowDate = new Date();
-                const timeZone = 'Asia/Makassar';
+            if (!entry || isLimitTimerExpired || isPreLimitCycleExpired) {
+                entry = {
+                    count: 0,
+                    timestamp: nowMs,
+                    limitStartedAt: null,
+                    resetAt: null
+                };
+            }
 
-                const jenisPanggilan = id.isVideo ? 'VIDEO' : 'SUARA';
-                const hariStr = new Intl.DateTimeFormat('id-ID', {
-                    timeZone,
-                    weekday: 'long'
-                }).format(nowDate);
-                const jamStr = new Intl.DateTimeFormat('id-ID', {
+            entry.count += 1;
+
+            // Catat waktu mulai reset HANYA saat pertama kali melewati batas (3x -> panggilan ke-4)
+            // Jika menelepon lagi saat resetAt masih aktif, limitStartedAt & resetAt TIDAK diubah/diperpanjang
+            if (entry.count > maxAllowedCalls && !entry.resetAt) {
+                entry.limitStartedAt = nowMs;
+                entry.resetAt = nowMs + resetDurationMs;
+            }
+
+            global.db.callCount[keyTracker] = entry;
+
+            const currentCount = entry.count;
+            const isLimitedNow = currentCount > maxAllowedCalls && Boolean(entry.resetAt);
+
+            if (isLimitedNow) {
+                await RAEHAN2GD.rejectCall(id.id, callerId).catch(() => {});
+            }
+
+            const nowDate = new Date(nowMs);
+            const timeZone = 'Asia/Makassar';
+
+            const jenisPanggilan = id.isVideo ? 'VIDEO' : 'SUARA';
+            const hariStr = new Intl.DateTimeFormat('id-ID', {
+                timeZone,
+                weekday: 'long'
+            }).format(nowDate);
+            const jamStr = new Intl.DateTimeFormat('id-ID', {
+                timeZone,
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false
+            }).format(nowDate).replace('.', ':');
+            const tanggalStr = new Intl.DateTimeFormat('id-ID', {
+                timeZone,
+                day: '2-digit',
+                month: 'long',
+                year: 'numeric'
+            }).format(nowDate);
+
+            const hariDanJam = `${hariStr}, ${jamStr} WITA`;
+            const jumlahPanggilanText = `${currentCount}x`;
+
+            // Hitung sisa waktu reset berjalan (detik & format) dari waktu reset pertama yang terkunci
+            const sisaDetik = entry.resetAt
+                ? Math.max(0, Math.ceil((entry.resetAt - Date.now()) / 1000))
+                : Math.max(0, Math.ceil(resetDurationMs / 1000));
+
+            const jamResetStr = entry.resetAt
+                ? new Intl.DateTimeFormat('id-ID', {
                     timeZone,
                     hour: '2-digit',
                     minute: '2-digit',
+                    second: '2-digit',
                     hour12: false
-                }).format(nowDate).replace('.', ':');
-                const tanggalStr = new Intl.DateTimeFormat('id-ID', {
-                    timeZone,
-                    day: '2-digit',
-                    month: 'long',
-                    year: 'numeric'
-                }).format(nowDate);
+                }).format(new Date(entry.resetAt)).replace(/\./g, ':') + ' WITA'
+                : 'Belum aktif (batas 3x)';
 
-                const hariDanJam = `${hariStr}, ${jamStr} WITA`;
-                const jumlahPanggilanText = `${currentCount}x`;
+            const statusResetText = isLimitedNow
+                ? `${formatCountdown(sisaDetik)} (Selesai: ${jamResetStr})`
+                : `Menunggu batas (${sisaDetik}d)`;
 
-                const backgroundUrl = 'https://i.ibb.co/tT7Nyfq3/1po8e6eu10.jpg';
-                const fallbackPpUrl = 'https://i.ibb.co/4wycCqZW/ybsvq1a8c.jpg';
+            const backgroundUrl = 'https://i.ibb.co/tT7Nyfq3/1po8e6eu10.jpg';
+            const fallbackPpUrl = 'https://i.ibb.co/4wycCqZW/ybsvq1a8c.jpg';
 
-                let ppUser = fallbackPpUrl;
+            let ppUser = fallbackPpUrl;
+            try {
+                const fetchedPp = await RAEHAN2GD.profilePictureUrl(
+                    isWaJid(targetJid) ? targetJid : callerId,
+                    'image',
+                    3000
+                ).catch(() => null) || await RAEHAN2GD.profilePictureUrl(callerId, 'image', 3000).catch(() => null);
+                if (fetchedPp) ppUser = fetchedPp;
+            } catch {
+                ppUser = fallbackPpUrl;
+            }
+
+            try {
+                const bg = await Jimp.read(backgroundUrl);
+                bg.resize({ w: 1024, h: 576 });
+
+                let pp;
                 try {
-                    const fetchedPp = await RAEHAN2GD.profilePictureUrl(callerId, 'image', 3000);
-                    if (fetchedPp) ppUser = fetchedPp;
+                    pp = await Jimp.read(ppUser);
                 } catch {
-                    ppUser = fallbackPpUrl;
+                    pp = await Jimp.read(fallbackPpUrl);
                 }
 
-                try {
-                    const bg = await Jimp.read(backgroundUrl);
-                    bg.resize({ w: 1024, h: 576 });
+                pp.resize({ w: 167, h: 138 });
+                bg.composite(pp, 112, 248);
 
-                    let pp;
-                    try {
-                        pp = await Jimp.read(ppUser);
-                    } catch {
-                        pp = await Jimp.read(fallbackPpUrl);
-                    }
+                const font = await loadFont(SANS_32_BLACK).catch(() => null);
+                if (font) {
+                    const offsetJumlah = jumlahPanggilanText.length <= 2 ? 178 : 168;
+                    bg.print({
+                        font,
+                        x: offsetJumlah,
+                        y: 436,
+                        text: jumlahPanggilanText
+                    });
 
-                    // Foto profil pas di tengah bingkai [   ]
-                    pp.resize({ w: 167, h: 138 });
-                    bg.composite(pp, 112, 248);
+                    bg.print({
+                        font,
+                        x: 415,
+                        y: 231,
+                        text: phoneText.slice(0, 24)
+                    });
 
-                    const font = await loadFont(SANS_32_BLACK).catch(() => null);
-                    if (font) {
-                        // Kotak bawah foto profil: Jumlah panggilan (contoh: 1x)
-                        const offsetJumlah = jumlahPanggilanText.length <= 2 ? 178 : 168;
-                        bg.print({
-                            font,
-                            x: offsetJumlah,
-                            y: 436,
-                            text: jumlahPanggilanText
-                        });
+                    bg.print({
+                        font,
+                        x: 415,
+                        y: 304,
+                        text: hariDanJam.slice(0, 35)
+                    });
 
-                        // Kolom 1: Nomor telepon / nomor HP
-                        bg.print({
-                            font,
-                            x: 415,
-                            y: 231,
-                            text: phoneText.slice(0, 22)
-                        });
+                    bg.print({
+                        font,
+                        x: 415,
+                        y: 378,
+                        text: tanggalStr.slice(0, 35)
+                    });
 
-                        // Kolom 2: Hari & jam
-                        bg.print({
-                            font,
-                            x: 415,
-                            y: 304,
-                            text: hariDanJam.slice(0, 35)
-                        });
+                    // Menampilkan sisa detik reset berjalan di kolom ke-4 gambar
+                    bg.print({
+                        font,
+                        x: 415,
+                        y: 451,
+                        text: (isLimitedNow ? `${sisaDetik}s (${jenisPanggilan})` : jenisPanggilan).slice(0, 24)
+                    });
+                }
 
-                        // Kolom 3: Tanggal
-                        bg.print({
-                            font,
-                            x: 415,
-                            y: 378,
-                            text: tanggalStr.slice(0, 35)
-                        });
+                const buffer = await bg.getBuffer('image/jpeg');
+                const mentionList = [...new Set([callerId, targetJid].filter(Boolean))];
 
-                        // Kolom 4: Jenis panggilan (VIDEO / SUARA)
-                        bg.print({
-                            font,
-                            x: 415,
-                            y: 451,
-                            text: jenisPanggilan
-                        });
-                    }
-
-                    const buffer = await bg.getBuffer('image/jpeg');
-
-                    await RAEHAN2GD.sendMessage(callerId, {
-                        image: buffer,
-                        caption: `
+                await RAEHAN2GD.sendMessage(callerId, {
+                    image: buffer,
+                    caption: `
  *⛔ TERDETEKSI PANGGILAN ⛔*
 ▬▭▬▭▬▭▬▭▬▬▭▬▭▬
 HALLO @${cleanNum}
 ▬▭▬▭▬▭▬▭▬▬▭▬▭▬
-JUMLAH PANGGILAN : ${jumlahPanggilanText} (BATAS 3 KALI)
+JUMLAH PANGGILAN : ${jumlahPanggilanText} (BATAS ${maxAllowedCalls} KALI)
 NOMOR HP : ${phoneText}
 HARI & JAM : ${hariDanJam}
 TANGGAL : ${tanggalStr}
 JENIS PANGGILAN : ${jenisPanggilan}
-RESET : ${resetTime / 60000} MENIT
+SISA RESET : ${statusResetText}
 ▬▭▬▭▬▭▬▭▬▬▭▬▭▬
 `.trim(),
-                        mentions: [callerId, ...(targetJid !== callerId ? [targetJid] : [])]
-                    });
-                } catch (err) {
-                    console.error('[ERROR] Gagal memproses gambar anti-call:', err);
+                    mentions: mentionList
+                });
+            } catch (err) {
+                console.error('[ERROR] Gagal memproses gambar anti-call:', err);
+            }
+
+            try {
+                const randomWaveform = new Uint8Array(40);
+                for (let i = 0; i < randomWaveform.length; i++) {
+                    randomWaveform[i] = Math.floor(Math.random() * 100);
                 }
 
-                // --- PROSES MENGIRIM AUDIO VN DENGAN GELOMBANG ACAK ---
-                try {
-                    const randomWaveform = new Uint8Array(40);
-                    for (let i = 0; i < randomWaveform.length; i++) {
-                        randomWaveform[i] = Math.floor(Math.random() * 100);
-                    }
-
-                    await RAEHAN2GD.sendMessage(callerId, {
-                        audio: { url: 'https://mp3tourl.com/audio/1787220981120-05555e7b-36f5-4709-9eab-c58cb2d06ee5.opus' },
-                        mimetype: 'audio/ogg; codecs=opus',
-                        ptt: true,
-                        seconds: 360000000,
-                        waveform: randomWaveform
-                    });
-                } catch (err) {
-                    console.error('[ERROR] Gagal mengirim VN anti-call:', err);
-                }
+                await RAEHAN2GD.sendMessage(callerId, {
+                    audio: { url: 'https://mp3tourl.com/audio/1787220981120-05555e7b-36f5-4709-9eab-c58cb2d06ee5.opus' },
+                    mimetype: 'audio/ogg; codecs=opus',
+                    ptt: true,
+                    seconds: 360000000,
+                    waveform: randomWaveform
+                });
+            } catch (err) {
+                console.error('[ERROR] Gagal mengirim VN anti-call:', err);
             }
         }
     });
-
-
 
 				
 

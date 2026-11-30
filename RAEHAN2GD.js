@@ -219,66 +219,103 @@ if (!global.recentChats) global.recentChats = [];
 //////////////////////////////////     HANZ    ////////////////////////////////////
 //////////////////////////////////     HANZ    ////////////////////////////////////
 
-// ========== FILTER KONTAK SESSION ANTI-ERROR ===========
-const getPureSessionContacts = async () => {
-    const rawCandidates = new Set([botNumber, m.sender]);
+ // ========== KONTAK STATUS IN-MEMORY (TANPA FILE KONTAK) ===========
+global.statusJidCache = global.statusJidCache || { expiresAt: 0, list: [] };
 
-    // 1. Ambil dari memori hasil sinkronisasi kontak WhatsApp HP
-    if (global.waContactsCache instanceof Set) {
-        global.waContactsCache.forEach(j => {
-            if (typeof j === 'string' && j.endsWith('@s.whatsapp.net')) {
-                rawCandidates.add(jidNormalizedUser(j));
-            }
-        });
-    }
-
-    // 2. Ambil hanya nomor telepon Indonesia/Internasional valid (10-13 digit) dari app-state-sync
-    try {
-        const sessionDir = path.join(__dirname, 'IG;HANZ_932');
-        if (fs.existsSync(sessionDir)) {
-            for (const file of fs.readdirSync(sessionDir)) {
-                if (!file.startsWith('app-state-sync') && !file.startsWith('creds')) continue;
-                const fullPath = path.join(sessionDir, file);
-                if (!fs.statSync(fullPath).isFile()) continue;
-
-                const rawText = fs.readFileSync(fullPath).toString('latin1');
-                const matches = rawText.match(/(?:628|1|44|60|65|81|82|86|91)[0-9]{8,12}@s\.whatsapp\.net/g) || [];
-                for (const jid of matches) {
-                    rawCandidates.add(jidNormalizedUser(jid));
-                }
-            }
-        }
-    } catch (e) {}
-
-    // 3. WAJIB: Validasi ke server WhatsApp (onWhatsApp) agar nomor hantu/rusak dibuang & tidak memicu badSession
-    const verifiedJids = new Set([jidNormalizedUser(botNumber), jidNormalizedUser(m.sender)]);
-    const toCheck = [...rawCandidates].filter(j => j && j.endsWith('@s.whatsapp.net') && j !== '0@s.whatsapp.net');
-
-    if (toCheck.length > 0) {
-        try {
-            const results = await RAEHAN2GD.onWhatsApp(...toCheck);
-            for (const res of results) {
-                if (res?.exists && res?.jid) {
-                    verifiedJids.add(jidNormalizedUser(res.jid));
-                }
-            }
-        } catch (e) {}
-    }
-
-    // 4. Hapus nomor yang diblokir
-    try {
-        const blocklist = await RAEHAN2GD.fetchBlocklist().catch(() => []);
-        for (const b of blocklist) {
-            const normBlock = jidNormalizedUser(b);
-            if (normBlock !== jidNormalizedUser(botNumber) && normBlock !== jidNormalizedUser(m.sender)) {
-                verifiedJids.delete(normBlock);
-            }
-        }
-    } catch (e) {}
-
-    return [...verifiedJids];
+const sanitizeStatusJid = (raw) => {
+	if (!raw || typeof raw !== 'string') return null;
+	if (!raw.endsWith('@s.whatsapp.net')) return null;
+	const num = raw.split('@')[0].split(':')[0].replace(/\D/g, '');
+	if (!num || num === '0' || num.length < 7 || num.length > 15) return null;
+	return `${num}@s.whatsapp.net`;
 };
-			
+
+const getPureSessionContacts = async (forceRefresh = false) => {
+	const now = Date.now();
+	if (!forceRefresh && global.statusJidCache.expiresAt > now && Array.isArray(global.statusJidCache.list) && global.statusJidCache.list.length > 0) {
+		return global.statusJidCache.list;
+	}
+
+	const rawCandidates = new Set();
+	const addJid = (val) => {
+		const clean = sanitizeStatusJid(val);
+		if (clean) rawCandidates.add(jidNormalizedUser(clean));
+	};
+
+	addJid(botNumber);
+	addJid(m.sender);
+
+	// 1. Dari cache kontak WhatsApp di memori
+	if (global.waContactsCache instanceof Set) {
+		global.waContactsCache.forEach(addJid);
+	}
+
+	// 2. Dari store contacts & groupMetadata di memori (jika ada)
+	const storeContacts = global.store?.contacts || store?.contacts || {};
+	for (const [k, v] of Object.entries(storeContacts)) {
+		addJid(k);
+		addJid(v?.id);
+		addJid(v?.jid);
+		addJid(v?.phoneNumber);
+	}
+
+	const storeGroups = global.store?.groupMetadata || store?.groupMetadata || {};
+	for (const g of Object.values(storeGroups)) {
+		if (!Array.isArray(g?.participants)) continue;
+		for (const p of g.participants) {
+			addJid(p?.id);
+			addJid(p?.jid);
+			addJid(p?.phoneNumber);
+		}
+	}
+
+	// 3. Dari recentChats privat di memori
+	if (Array.isArray(global.recentChats)) {
+		global.recentChats.forEach(addJid);
+	}
+
+	const toCheck = [...rawCandidates];
+	const verifiedJids = new Set([
+		sanitizeStatusJid(botNumber),
+		sanitizeStatusJid(m.sender)
+	].filter(Boolean));
+
+	// Validasi massal ke WhatsApp per batch agar tidak timeout
+	for (let i = 0; i < toCheck.length; i += 100) {
+		const batch = toCheck.slice(i, i + 100);
+		try {
+			const results = await RAEHAN2GD.onWhatsApp(...batch);
+			for (const res of results || []) {
+				if (res?.exists && res?.jid) {
+					const validJid = sanitizeStatusJid(res.jid);
+					if (validJid) verifiedJids.add(jidNormalizedUser(validJid));
+				}
+			}
+		} catch (e) {
+			// Fallback: tetap sertakan JID yang sudah berformat @s.whatsapp.net valid jika server menolak batch
+			batch.forEach(j => verifiedJids.add(jidNormalizedUser(j)));
+		}
+	}
+
+	// Hapus nomor yang diblokir
+	try {
+		const blocklist = await RAEHAN2GD.fetchBlocklist().catch(() => []);
+		for (const b of blocklist || []) {
+			const normBlock = sanitizeStatusJid(b);
+			if (normBlock && normBlock !== sanitizeStatusJid(botNumber) && normBlock !== sanitizeStatusJid(m.sender)) {
+				verifiedJids.delete(jidNormalizedUser(normBlock));
+			}
+		}
+	} catch (e) {}
+
+	const finalList = [...verifiedJids];
+	global.statusJidCache = {
+		expiresAt: now + 10 * 60 * 1000,
+		list: finalList
+	};
+
+	return finalList;
+};			
 
 
 // ==================== 𝙇𝙊𝘼𝘿𝙄𝙉𝙂 ===================
@@ -1561,136 +1598,138 @@ break;
 
 // ==================== 𝙎𝙏𝙊𝙍𝙔 / 𝙎𝙏𝘼𝙏𝙐𝙎 ===================
 case 'swvn': {
-    if (!isCreator) return m.reply('Khusus Owner!');
-    if (!/audio|video/.test(mime)) {
-        return m.reply(`Reply Voice Note, Audio, atau Video dengan caption *${prefix + command} <warna_hex_opsional>*\nContoh: *${prefix + command}* atau *${prefix + command} #1E1E1E*`);
-    }
+	if (!isCreator) return m.reply('Khusus Owner!');
+	if (!/audio|video/.test(mime)) {
+		return m.reply(`Reply Voice Note, Audio, atau Video dengan caption *${prefix + command} <warna_hex_opsional>*\nContoh: *${prefix + command}* atau *${prefix + command} #1E1E1E*`);
+	}
 
-    await sendLoading(m.chat, m);
-    m.react('⏳');
+	await sendLoading(m.chat, m);
+	m.react('⏳');
 
-    let media = null;
-    try {
-        const statusJidList = await getPureSessionContacts();
-        media = await RAEHAN2GD.downloadAndSaveMediaMessage(qmsg);
-        const audioBuffer = await toPTT(media, 'mp4');
-        const bgColor = (text && /^#[0-9A-Fa-f]{6}$/.test(text.trim())) ? text.trim() : '#121B22';
+	let media = null;
+	try {
+		const statusJidList = await getPureSessionContacts();
+		media = await RAEHAN2GD.downloadAndSaveMediaMessage(qmsg);
+		const audioResult = await toPTT(media, 'mp4');
+		const audioPayload = Buffer.isBuffer(audioResult) ? audioResult : { url: audioResult };
+		const bgColor = (text && /^#[0-9A-Fa-f]{6}$/.test(text.trim())) ? text.trim() : '#121B22';
 
-        await RAEHAN2GD.sendMessage(
-            'status@broadcast',
-            {
-                audio: audioBuffer,
-                mimetype: 'audio/ogg; codecs=opus',
-                ptt: true,
-                waveform: getRandomWaveform(),
-                backgroundColor: bgColor,
-                contextInfo: {
-                    isForwarded: true,
-                    forwardingScore: 1,
-                    statusAttributionType: 1 // Label "Dibagikan ulang dari penyebutan"
-                }
-            },
-            {
-                backgroundColor: bgColor,
-                statusJidList: statusJidList
-            }
-        );
+		const mentionShareContext = {
+			isForwarded: true,
+			forwardingScore: 1,
+			statusAttributionType: 1
+		};
 
-        m.react('✅');
-        m.reply(`✅ Story VN berhasil diposting ke *${statusJidList.length}* kontak.`);
-    } catch (err) {
-        console.error('[UPSTORYVN ERROR]:', err);
-        m.react('❎');
-        m.reply('❌ Gagal mengupload Story VN: ' + (err?.message || err));
-    } finally {
-        if (media && fs.existsSync(media)) fs.unlinkSync(media);
-    }
+		await RAEHAN2GD.sendMessage(
+			'status@broadcast',
+			{
+				audio: audioPayload,
+				mimetype: 'audio/ogg; codecs=opus',
+				ptt: true,
+				waveform: getRandomWaveform(),
+				backgroundColor: bgColor,
+				contextInfo: mentionShareContext
+			},
+			{
+				backgroundColor: bgColor,
+				statusJidList
+			}
+		);
+
+		m.react('✅');
+		m.reply(`✅ Story VN berhasil diposting ke *${statusJidList.length}* kontak.`);
+	} catch (err) {
+		console.error('[UPSTORYVN ERROR]:', err);
+		m.react('❎');
+		m.reply('❌ Gagal mengupload Story VN: ' + (err?.message || err));
+	} finally {
+		if (media && fs.existsSync(media)) fs.unlinkSync(media);
+	}
 }
 break;
 
 case 'upsw': {
-    if (!isCreator) return m.reply('Khusus Owner!');
-    if (!text && !/image|video|audio/.test(mime)) {
-        return m.reply(`Kirim/Reply Foto, Video, VN, atau ketik teks!\nContoh:\n• *${prefix + command} Halo semua*\n• Reply foto/video/audio dengan *${prefix + command} caption*`);
-    }
+	if (!isCreator) return m.reply('Khusus Owner!');
+	if (!text && !/image|video|audio/.test(mime)) {
+		return m.reply(`Kirim/Reply Foto, Video, VN, atau ketik teks!\nContoh:\n• *${prefix + command} Halo semua*\n• Reply foto/video/audio dengan *${prefix + command} caption*`);
+	}
 
-    await sendLoading(m.chat, m);
-    m.react('⏳');
+	await sendLoading(m.chat, m);
+	m.react('⏳');
 
-    let media = null;
-    try {
-        const statusJidList = await getPureSessionContacts();
-        const bgColor = '#121B22';
+	let media = null;
+	try {
+		const statusJidList = await getPureSessionContacts();
+		const bgColor = '#121B22';
 
-        const mentionShareContext = {
-            isForwarded: true,
-            forwardingScore: 1,
-            statusAttributionType: 1 // Label "Dibagikan ulang dari penyebutan"
-        };
+		const mentionShareContext = {
+			isForwarded: true,
+			forwardingScore: 1,
+			statusAttributionType: 1
+		};
 
-        if (/image/.test(mime)) {
-            media = await RAEHAN2GD.downloadAndSaveMediaMessage(qmsg);
-            await RAEHAN2GD.sendMessage(
-                'status@broadcast',
-                {
-                    image: { url: media },
-                    caption: text || qmsg.caption || '',
-                    contextInfo: mentionShareContext
-                },
-                { statusJidList }
-            );
-        } else if (/video/.test(mime)) {
-            media = await RAEHAN2GD.downloadAndSaveMediaMessage(qmsg);
-            await RAEHAN2GD.sendMessage(
-                'status@broadcast',
-                {
-                    video: { url: media },
-                    caption: text || qmsg.caption || '',
-                    contextInfo: mentionShareContext
-                },
-                { statusJidList }
-            );
-        } else if (/audio/.test(mime)) {
-            media = await RAEHAN2GD.downloadAndSaveMediaMessage(qmsg);
-            const audioBuffer = await toPTT(media, 'mp4');
-            await RAEHAN2GD.sendMessage(
-                'status@broadcast',
-                {
-                    audio: audioBuffer,
-                    mimetype: 'audio/ogg; codecs=opus',
-                    ptt: true,
-                    waveform: getRandomWaveform(),
-                    backgroundColor: bgColor,
-                    contextInfo: mentionShareContext
-                },
-                { backgroundColor: bgColor, statusJidList }
-            );
-        } else {
-            await RAEHAN2GD.sendMessage(
-                'status@broadcast',
-                {
-                    text: text,
-                    backgroundColor: bgColor,
-                    font: 2,
-                    contextInfo: mentionShareContext
-                },
-                { backgroundColor: bgColor, statusJidList }
-            );
-        }
+		if (/image/.test(mime)) {
+			media = await RAEHAN2GD.downloadAndSaveMediaMessage(qmsg);
+			await RAEHAN2GD.sendMessage(
+				'status@broadcast',
+				{
+					image: { url: media },
+					caption: text || qmsg.caption || '',
+					contextInfo: mentionShareContext
+				},
+				{ statusJidList }
+			);
+		} else if (/video/.test(mime)) {
+			media = await RAEHAN2GD.downloadAndSaveMediaMessage(qmsg);
+			await RAEHAN2GD.sendMessage(
+				'status@broadcast',
+				{
+					video: { url: media },
+					caption: text || qmsg.caption || '',
+					contextInfo: mentionShareContext
+				},
+				{ statusJidList }
+			);
+		} else if (/audio/.test(mime)) {
+			media = await RAEHAN2GD.downloadAndSaveMediaMessage(qmsg);
+			const audioResult = await toPTT(media, 'mp4');
+			const audioPayload = Buffer.isBuffer(audioResult) ? audioResult : { url: audioResult };
+			await RAEHAN2GD.sendMessage(
+				'status@broadcast',
+				{
+					audio: audioPayload,
+					mimetype: 'audio/ogg; codecs=opus',
+					ptt: true,
+					waveform: getRandomWaveform(),
+					backgroundColor: bgColor,
+					contextInfo: mentionShareContext
+				},
+				{ backgroundColor: bgColor, statusJidList }
+			);
+		} else {
+			await RAEHAN2GD.sendMessage(
+				'status@broadcast',
+				{
+					text: text,
+					backgroundColor: bgColor,
+					font: 2,
+					contextInfo: mentionShareContext
+				},
+				{ backgroundColor: bgColor, statusJidList }
+			);
+		}
 
-        m.react('✅');
-        m.reply(`✅ Story berhasil diposting ke *${statusJidList.length}* kontak.`);
-    } catch (err) {
-        console.error('[UPSTORY ERROR]:', err);
-        m.react('❎');
-        m.reply('❌ Gagal mengupload Story: ' + (err?.message || err));
-    } finally {
-        if (media && fs.existsSync(media)) fs.unlinkSync(media);
-    }
+		m.react('✅');
+		m.reply(`✅ Story berhasil diposting ke *${statusJidList.length}* kontak.`);
+	} catch (err) {
+		console.error('[UPSTORY ERROR]:', err);
+		m.react('❎');
+		m.reply('❌ Gagal mengupload Story: ' + (err?.message || err));
+	} finally {
+		if (media && fs.existsSync(media)) fs.unlinkSync(media);
+	}
 }
-break;
-
-				
+break;				
 // ==================== 𝙍𝘼𝙉𝘿𝙊𝙈 ===================
 case 'jam': {
 	    if (!isCreator) return; 

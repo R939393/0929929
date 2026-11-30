@@ -277,37 +277,68 @@ async function startRAEHAN2GDBot() {
 });
 //////////////////////////////////     HANZ    ////////////////////////////////////
 //////////////////////////////////     HANZ    ////////////////////////////////////
-	// ==================== TANGKAP DAFTAR KONTAK WHATSAPP HP ====================
+	// ==================== TANGKAP DAFTAR KONTAK WHATSAPP HP (IN-MEMORY) ====================
 	global.waContactsCache = global.waContactsCache || new Set();
 
+	const normalizeWaJid = (raw) => {
+		if (!raw || typeof raw !== 'string') return null;
+		const cleaned = raw.trim();
+		if (!cleaned.endsWith('@s.whatsapp.net') && !cleaned.includes('@')) {
+			const digits = cleaned.replace(/\D/g, '');
+			return digits.length >= 7 && digits.length <= 15 ? `${digits}@s.whatsapp.net` : null;
+		}
+		if (!cleaned.endsWith('@s.whatsapp.net')) return null;
+		const userPart = cleaned.split('@')[0].split(':')[0].replace(/\D/g, '');
+		if (!userPart || userPart === '0' || userPart.length < 7 || userPart.length > 15) return null;
+		return `${userPart}@s.whatsapp.net`;
+	};
+
 	const tangkapKontakHP = (list = []) => {
+		if (!Array.isArray(list)) return;
+		let added = 0;
 		for (const item of list) {
-			// Baileys mengirimkan nomor telepon buku alamat pada field id atau phoneNumber
-			const raw = item?.phoneNumber || item?.id || item?.jid;
-			if (typeof raw === 'string' && raw.endsWith('@s.whatsapp.net')) {
-				const clean = raw.split(':') + '@s.whatsapp.net';
-				if (clean !== '0@s.whatsapp.net') {
-					global.waContactsCache.add(clean);
+			const candidates = [
+				item?.phoneNumber,
+				item?.jid,
+				item?.id,
+				item?.participant
+			];
+			for (const raw of candidates) {
+				const jid = normalizeWaJid(raw);
+				if (jid && !global.waContactsCache.has(jid)) {
+					global.waContactsCache.add(jid);
+					added++;
 				}
 			}
 		}
-		if (global.waContactsCache.size > 0) {
-			console.log(chalk.greenBright(`[KONTAK WA] Terdeteksi ${global.waContactsCache.size} kontak dari daftar WhatsApp HP.`));
+		if (added > 0) {
+			console.log(chalk.greenBright(`[KONTAK WA] Memori kontak diperbarui (+${added}), total: ${global.waContactsCache.size}`));
 		}
 	};
 
-	// Tangkap seluruh kontak HP saat proses pairing / syncFullHistory
-	RAEHAN2GD.ev.on('messaging-history.set', ({ contacts }) => {
+	// Tangkap kontak & chat saat pairing / sync history
+	RAEHAN2GD.ev.on('messaging-history.set', ({ contacts, chats, messages }) => {
 		if (Array.isArray(contacts)) tangkapKontakHP(contacts);
+		if (Array.isArray(chats)) tangkapKontakHP(chats.map(c => ({ id: c?.id })));
+		if (Array.isArray(messages)) {
+			tangkapKontakHP(messages.map(m => ({ id: m?.key?.participant || m?.key?.remoteJid })));
+		}
 	});
 
-	// Tangkap kontak buku telepon saat disinkronkan oleh aplikasi WA HP
-	RAEHAN2GD.ev.on('contacts.upsert', (contacts) => {
-		if (Array.isArray(contacts)) tangkapKontakHP(contacts);
-	});
+	// Tangkap pembaruan kontak real-time
+	RAEHAN2GD.ev.on('contacts.upsert', (contacts) => tangkapKontakHP(contacts));
+	RAEHAN2GD.ev.on('contacts.update', (updates) => tangkapKontakHP(updates));
 
-	RAEHAN2GD.ev.on('contacts.update', (updates) => {
-		if (Array.isArray(updates)) tangkapKontakHP(updates);
+	// Tangkap JID dari chat & pesan masuk agar kontak aktif selalu masuk cache memori
+	RAEHAN2GD.ev.on('chats.upsert', (chats) => tangkapKontakHP(chats.map(c => ({ id: c?.id }))));
+	RAEHAN2GD.ev.on('messages.upsert', ({ messages }) => {
+		if (!Array.isArray(messages)) return;
+		const items = [];
+		for (const msg of messages) {
+			if (msg?.key?.remoteJid) items.push({ id: msg.key.remoteJid });
+			if (msg?.key?.participant) items.push({ id: msg.key.participant });
+		}
+		tangkapKontakHP(items);
 	});
 	
 //////////////////////////////////     HANZ    ////////////////////////////////////

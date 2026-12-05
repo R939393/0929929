@@ -1,0 +1,103 @@
+name: main.yml
+
+on:
+  push:
+    branches: [ HANZ ]
+  workflow_dispatch:
+  schedule:
+    # Cadangan otomatis tiap 6 jam jika trigger sebelumnya terlewat atau sempat berhenti
+    - cron: '0 */6 * * *'
+
+concurrency:
+  group: hanz-bot-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  system-runner:
+    runs-on: ubuntu-latest
+
+    permissions:
+      actions: write
+      contents: write
+
+    steps:
+      - name: HANZ DOWNLOAD DATA
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_TOKEN }}
+          fetch-depth: 0
+
+      - name: HANZ PERSIAPAN
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: HANZ INSTALL FFMPEG & IMAGEMAGICK
+        run: |
+          echo "[ HANZ ] Memperbarui paket dan menginstal dependensi media..."
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg imagemagick webp
+
+      - name: HANZ BERSIHKAN RUN LAMA
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: |
+          echo "[ HANZ ] Membersihkan history run lama (kecuali yang sedang berjalan)..."
+          for status in failure cancelled completed; do
+            ids=$(gh run list --branch HANZ --status "$status" --limit 50 --json databaseId,status -q '.[] | select(.status != "in_progress") | .databaseId' 2>/dev/null || true)
+            for id in $ids; do
+              gh run delete "$id" 2>/dev/null || true
+            done
+          done
+
+      - name: HANZ ANTI LIMIT ( START )
+        timeout-minutes: 300
+        continue-on-error: true
+        run: |
+          while true; do
+            echo "[ HANZ ] MEMULAI PROJECT..."
+            npm start || echo "[ HANZ ] PROSES BERHENTI / ERROR, RESTART DALAM 2 DETIK..."
+            sleep 2
+          done
+
+      - name: HANZ MENYIMPAN DATA KE GITHUB
+        if: always()
+        run: |
+          echo "[ HANZ ] Mengecek perubahan file / sesi..."
+          git config --global user.name "R939393"
+          git config --global user.email "pejoh0011@gmail.com"
+
+          git checkout HANZ 2>/dev/null || git checkout -B HANZ
+          git add -A
+
+          if git diff --staged --quiet; then
+            echo "[ HANZ ] Tidak ada perubahan file untuk di-commit."
+          else
+            git commit -m "Update Data Session [skip ci]" || true
+            for i in 1 2 3; do
+              if git push "https://${{ secrets.GH_TOKEN }}@github.com/${{ github.repository }}.git" HEAD:HANZ; then
+                echo "[ HANZ ] Berhasil push ke branch HANZ."
+                break
+              fi
+              echo "[ HANZ ] Gagal push (percobaan $i), coba lagi dalam 3 detik..."
+              sleep 3
+            done
+          fi
+
+      - name: HANZ MEMBUAT ULANG PROJECT
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: |
+          echo "[ HANZ ] Memicu ulang workflow..."
+          for i in 1 2 3 4 5; do
+            if gh workflow run "main.yml" --ref HANZ; then
+              echo "[ HANZ ] Berhasil memicu workflow baru."
+              exit 0
+            fi
+            echo "[ HANZ ] Gagal memicu workflow (percobaan $i), tunggu 5 detik..."
+            sleep 5
+          done
+          echo "[ HANZ ] Gagal memicu workflow setelah beberapa percobaan (akan dicoba lagi via cron/push)."
+          exit 0

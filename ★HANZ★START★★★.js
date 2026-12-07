@@ -19,7 +19,7 @@ import WAConnection, { useMultiFileAuthState, Browsers, DisconnectReason, makeCa
 import { setupDashboard } from './src/server.js';
 import { assertInstalled, customHttpsAgent } from './HANZ-DATA/function.js';
 import { dataBase } from './src/database.js';
-import { MessagesUpsert, Solving, GroupParticipantsUpdate } from './src/message.js';
+import { MessagesUpsert, Solving } from './src/message.js'; //, GroupParticipantsUpdate 
 import { JadiBot } from './src/jadibot.js';
 
 

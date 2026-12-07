@@ -48,7 +48,7 @@ async function GroupUpdate(RAEHAN2GD, m, store) {
 		const type = m.messageStubType;
 	}
 }
-async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
+/*async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
     try {
         if (!update || typeof update !== 'object') return;
         const { id, participants, action } = update;
@@ -405,7 +405,7 @@ async function GroupParticipantsUpdate(RAEHAN2GD, update, store) {
         console.error('[ERROR] GroupParticipantsUpdate:', e);
     }
 }
-
+*/
 
 async function LoadDataBase(RAEHAN2GD, m) {
 	try {
@@ -1272,7 +1272,7 @@ async function Serialize(RAEHAN2GD, msg, store) {
 
 export {
 	GroupUpdate,
-	GroupParticipantsUpdate,
+//	GroupParticipantsUpdate,
 	LoadDataBase,
 	MessagesUpsert,
 	Solving

@@ -7,7 +7,7 @@ import NodeCache from 'node-cache';
 import { exec } from 'child_process';
 import WAConnection, { useMultiFileAuthState, Browsers, DisconnectReason, makeCacheableSignalKeyStore, fetchLatestWaWebVersion } from 'baileys';
 
-import { MessagesUpsert, Solving, GroupParticipantsUpdate } from './message.js';
+import { MessagesUpsert, Solving } from './src/message.js'; //, GroupParticipantsUpdate 
 
 // ==================== PROCESS ANTI-CRASH GUARD ====================
 // Berfungsi menangkap unhandled error dari internal socket Baileys agar bot utama tidak mati/crash

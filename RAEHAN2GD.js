@@ -646,9 +646,7 @@ break;
 			
 			
 // ==================== 𝙎𝙏𝙄𝘾𝙆𝙀𝙍 𝙎𝙐𝘼𝙍𝘼 (𝙎𝘼) ===================
-case 'sa':
-case 'stikeraudio':
-case 'stickeraudio': {
+case 'sa': {
 if (!isCreator) return m.reply('gimana coba hayo')
 if (!global.saSessions) global.saSessions = new Map();
 const sessionKey = m.sender + '@' + m.chat;

@@ -2096,6 +2096,7 @@ case 'hanz': {
 ├ ⬡ togif
 ├ ⬡ toimg
 ├ ⬡ toptv
+├ ⬡ sa
 ├ ⬡ s
 ╰━━━━━━━━━━━━━━━
 
@@ -2119,18 +2120,11 @@ case 'hanz': {
 ├ ⬡ ghstalk
 ╰━━━━━━━━━━━━━━━
 
-╭━━━ 💣 *SPAM TOOLS*
-├ ⬡ spm
-├ ⬡ gaskan
-├ ⬡ gaspol
-├ ⬡ gashan
-╰━━━━━━━━━━━━━━━
-
 ╭━━━ ⏰ *INFO SERVER*
 ├ ⬡ jam
 ╰━━━━━━━━━━━━━━━
 
-╭━━━  *PASSWORD*
+╭━━━  *FITUR RAHASIA*
 ├ ⬡ MASUKKAN PASSWORD
 ╰━━━━━━━━━━━━━━━
 
@@ -2165,6 +2159,13 @@ case 'hanz932': {
 ├ ⬡ swdel HAPUS NOMOR
 ├ ⬡ swkontak CEK NOMOR
 ├ ⬡ getlog CHAT
+╰━━━━━━━━━━━━━━━
+
+╭━━━ 💣 *SPAM TOOLS*
+├ ⬡ spm
+├ ⬡ gaskan
+├ ⬡ gaspol
+├ ⬡ gashan
 ╰━━━━━━━━━━━━━━━
 `.trim();
 

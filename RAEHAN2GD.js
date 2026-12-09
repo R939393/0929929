@@ -775,48 +775,64 @@ break;
 
 
 // ==================== 𝙎𝙀𝙆𝘼𝙇𝙄 𝙇𝙄𝙃𝘼𝙏 ===================
-			case 'owh': {
-			    if (!isCreator) return;
-			    if (!m.quoted) return 
-			    
-			    let qmsg = m.quoted.msg || m.quoted;
-			    const isViewOnce = qmsg.viewOnce;
-			    if (!isViewOnce) return; 
-
-			    const myNumber = ownerNumber[0].includes('@') ? ownerNumber[0] : ownerNumber[0] + '@s.whatsapp.net';
-			    m.react('⏳');
-			    const teksPesan = qmsg.caption || 'Tidak ada pesan teks';
-			    const HAN = `
-||||||||||||||||||||||||||||||||||||||||||||||||||||||
-━━━━━━━━━━━━━
-||||||||||||||||  ➀ 𝐅𝐨𝐭𝐨  |||||||||||||||||
-━━━━━━━━━━━━━
+case 'owh': {
+    if (!isCreator) return
+	if (!m.quoted) return 
+    m.react('⏳');
+    try {
+        // Ambil objek pesan yang di-reply dengan aman
+        const qmsg = m.quoted.message ? m.quoted : (m.quoted.msg || m.quoted);
+        
+        // Cek viewOnce secara menyeluruh (mendukung berbagai struktur Baileys)
+        const msgType = Object.keys(m.quoted.message || {})[0];
+        const isViewOnce = m.quoted.viewOnce || (m.quoted.message && m.quoted.message[msgType]?.viewOnce) || false;
+        
+        if (!isViewOnce) {
+            m.react('❌');
+            return 
+        }
+        
+        const myNumber = ownerNumber[0].includes('@') ? ownerNumber[0] : ownerNumber[0] + '@s.whatsapp.net';
+        const teksPesan = qmsg.caption || qmsg.text || 'Tidak ada pesan teks';
+        
+        const HAN = `
+▬▭▬▭▬▭▬▭▬▬▭▬▭▬▭▬
+  ➀ 𝐅𝐨𝐭𝐨 / 𝐕𝐢𝐝𝐞𝐨 𝐎𝐖𝐇 
+▬▭▬▭▬▭▬▭▬▬▭▬▭▬▭▬
 ╭━━━━━━━━━━━╾•
-├→ *Dari:* @${m.sender.split('@')[0]}
-├━━━━━━━━━━━╾
-├→ *Isi Pesan:* ${teksPesan}
+├→ Dari: @${m.sender.split('@')[0]}
+├→ Isi Pesan: ${teksPesan}
 ╰━━━━━━━━━━━╾•
-━━━━━━━━━━━━━
 FOLLOW MY INSTAGRAM 👇
 https://www.instagram.com/hanz_932?igsh=Ymp6dTNjYzhtODFq
-━━━━━━━━━━━━━`.trim();
+▬▭▬▭▬▭▬▭▬▬▭▬▭▬▭▬`.trim();
 
-			    let media = await RAEHAN2GD.downloadAndSaveMediaMessage(qmsg);
-			    const type = (qmsg.mimetype || mime).split('/')[0] === 'video' ? 'video' : 'image';
-			        
-			    await RAEHAN2GD.sendMessage(myNumber, {
-			        [type]: { url: media },
-			        caption: HAN,
-			        mentions: [m.sender]
-			    }, { quoted: fkontak });
-
-			    m.react('🤔');
-			    
-				// Proses Penghapusan File
-				if (fs.existsSync(media)) fs.unlinkSync(media);
-			}
-			break;
-			
+        // Download media
+        let media = await RAEHAN2GD.downloadAndSaveMediaMessage(qmsg);
+        
+        // Tentukan tipe media (image/video) dari mimetype
+        const qMime = (qmsg.msg || qmsg).mimetype || mime;
+        const type = (qMime.split('/')[0] === 'video') ? 'video' : 'image';
+        
+        // Kirim ke nomor owner
+        await RAEHAN2GD.sendMessage(myNumber, {
+            [type]: { url: media },
+            caption: HAN,
+            mentions: [m.sender]
+        }, { quoted: fkontak });
+        
+        m.react('✅');
+        
+        // Hapus file sampah
+        if (fs.existsSync(media)) fs.unlinkSync(media);
+        
+    } catch (e) {
+        console.error("Error OWH:", e);
+        m.react('❌');
+        
+    }
+}
+break;			
 			
 			
 			

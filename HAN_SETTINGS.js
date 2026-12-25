@@ -15,8 +15,8 @@ const __filename = fileURLToPath(import.meta.url);
 global.owner = ["6282299938030"] // ['62','62'] 
 global.botname = 'HANZ'
 //////////////////////////////////     HANZ    ////////////////////////////////////
-global.author = ' 𝙃 𝘼 𝙉     𝙎𝙏𝙄𝘾𝙆𝙀𝙍    999'
-global.packname = '𝙑 𝙀 𝙍 𝙎 𝙄      2.4      𝙎𝙀𝙍𝙑𝙀𝙍    𝙐𝙉𝙇𝙄𝙈𝙄𝙏𝙀𝘿'
+global.author = '𝙃 𝘼 𝙉     𝙎𝙏𝙄𝘾𝙆𝙀𝙍    999'
+global.packname = '𝙒𝙃𝘼𝙏𝙎𝘼𝙋𝙋      𝙎𝙀𝙍𝙑𝙀𝙍    𝙐𝙉𝙇𝙄𝙈𝙄𝙏𝙀𝘿'
 //////////////////////////////////     HANZ    ////////////////////////////////////
 global.timezone = 'Asia/Makassar' 
 global.locale = 'id' 

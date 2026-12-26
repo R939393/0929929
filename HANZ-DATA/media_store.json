@@ -1,0 +1,37 @@
+{
+  "titid": {
+    "type": "video",
+    "path": "/home/runner/work/0929929/0929929/HANZ-DATA/media_titid.mp4",
+    "caption": "",
+    "mimetype": "video/mp4",
+    "fileName": "titid.bin"
+  },
+  "sus": {
+    "type": "video",
+    "path": "/home/runner/work/0929929/0929929/HANZ-DATA/media_sus.mp4",
+    "caption": "",
+    "mimetype": "video/mp4",
+    "fileName": "sus.bin"
+  },
+  "desah": {
+    "type": "audio",
+    "path": "/home/runner/work/0929929/0929929/HANZ-DATA/media_desah.ogg",
+    "caption": "",
+    "mimetype": "audio/ogg; codecs=opus",
+    "fileName": "desah.bin"
+  },
+  "ngentd": {
+    "type": "audio",
+    "path": "/home/runner/work/0929929/0929929/HANZ-DATA/media_ngentd.ogg",
+    "caption": "",
+    "mimetype": "audio/ogg; codecs=opus",
+    "fileName": "ngentd.bin"
+  },
+  "kntl": {
+    "type": "audio",
+    "path": "/home/runner/work/0929929/0929929/HANZ-DATA/media_kntl.ogg",
+    "caption": "",
+    "mimetype": "audio/ogg; codecs=opus",
+    "fileName": "kntl.bin"
+  }
+}

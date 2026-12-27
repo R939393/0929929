@@ -33,5 +33,19 @@
     "caption": "",
     "mimetype": "audio/ogg; codecs=opus",
     "fileName": "kntl.bin"
+  },
+  "hhh": {
+    "type": "audio",
+    "path": "/home/runner/work/0929929/0929929/HANZ-DATA/media_hhh.ogg",
+    "caption": "",
+    "mimetype": "audio/ogg; codecs=opus",
+    "fileName": "hhh.bin"
+  },
+  "ac": {
+    "type": "video",
+    "path": "/home/runner/work/0929929/0929929/HANZ-DATA/media_ac.mp4",
+    "caption": "",
+    "mimetype": "video/mp4",
+    "fileName": "ac.bin"
   }
 }

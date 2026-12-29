@@ -47,5 +47,19 @@
     "caption": "",
     "mimetype": "video/mp4",
     "fileName": "ac.bin"
+  },
+  "sene": {
+    "type": "audio",
+    "path": "/home/runner/work/0929929/0929929/HANZ-DATA/media_sene.ogg",
+    "caption": "",
+    "mimetype": "audio/ogg; codecs=opus",
+    "fileName": "sene.bin"
+  },
+  "anjiang": {
+    "type": "audio",
+    "path": "/home/runner/work/0929929/0929929/HANZ-DATA/media_anjiang.ogg",
+    "caption": "",
+    "mimetype": "audio/ogg; codecs=opus",
+    "fileName": "anjiang.bin"
   }
 }

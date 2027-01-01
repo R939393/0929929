@@ -75,5 +75,12 @@
     "caption": "",
     "mimetype": "audio/mpeg",
     "fileName": "matamu.bin"
+  },
+  "clmk": {
+    "type": "video",
+    "path": "/home/runner/work/0929929/0929929/HANZ-DATA/media_clmk.mp4",
+    "caption": "",
+    "mimetype": "video/mp4",
+    "fileName": "clmk.bin"
   }
 }
